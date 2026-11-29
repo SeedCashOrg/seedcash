@@ -11,9 +11,6 @@ from seedcash.gui.screens.screen import (
     BaseTopNavScreen,
     RET_CODE__BACK_BUTTON,
     HardwareButtonsConstants,
-    TextEntryDisplay,
-    Keyboard,
-    IconButton,
 )
 
 from seedcash.gui.components import (
@@ -21,10 +18,13 @@ from seedcash.gui.components import (
     SeedCashIconsConstants,
     GUIConstants,
     IconTextLine,
+    IconButton,
     TextArea,
     Fonts,
     Button,
 )
+
+from seedcash.gui.keyboard import Keyboard, TextEntryDisplay
 
 @dataclass
 class SeedFinalizeScreen(ButtonListScreen):

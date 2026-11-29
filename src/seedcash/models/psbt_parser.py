@@ -5,6 +5,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
 from seedcash.models.bip44 import Bip44
+from seedcash.models.tx_constants import CashToken, CompactSize, OpReturn, PSBT, Script, Transaction
 
 
 # Data Classes
@@ -53,17 +54,17 @@ class TxOutput:
         Separate pushes with newlines so their boundaries remain visible. Callers
         should display the original script as hex when this raises ValueError.
         """
-        if not self.full_script.startswith(b"\x6a"):
+        if not self.full_script.startswith(bytes([Script.OP_RETURN])):
             raise ValueError("Expected OP_RETURN")
         offset = 1
         parts = []
         while offset < len(self.full_script):
             opcode = self.full_script[offset]
             offset += 1
-            if opcode <= 0x4b:
+            if opcode <= Script.OP_PUSHDATA_MAX:
                 length = opcode
-            elif opcode in (0x4c, 0x4d, 0x4e):
-                width = {0x4c: 1, 0x4d: 2, 0x4e: 4}[opcode]
+            elif opcode in (Script.OP_PUSHDATA1, Script.OP_PUSHDATA2, Script.OP_PUSHDATA4):
+                width = {Script.OP_PUSHDATA1: 1, Script.OP_PUSHDATA2: 2, Script.OP_PUSHDATA4: 4}[opcode]
                 if offset + width > len(self.full_script):
                     raise ValueError("Truncated pushdata length")
                 length = int.from_bytes(self.full_script[offset:offset + width], "little")
@@ -298,28 +299,28 @@ def read_varint(buf: bytes, pos: int) -> Tuple[int, int]:
     if pos < 0 or pos >= len(buf):
         raise ValueError("pos out of range")
     b = buf[pos]
-    if b < 0xFD:
+    if b < CompactSize.UINT16_MARKER:
         return b, pos + 1
-    if b == 0xFD:
+    if b == CompactSize.UINT16_MARKER:
         if pos + 3 > len(buf):
             raise ValueError("truncated CompactSize uint16")
         value = struct.unpack_from("<H", buf, pos + 1)[0]
-        if value < 0xFD:
+        if value < CompactSize.UINT16_MARKER:
             raise ValueError("non-minimal CompactSize encoding")
         return value, pos + 3
-    if b == 0xFE:
+    if b == CompactSize.UINT32_MARKER:
         if pos + 5 > len(buf):
             raise ValueError("truncated CompactSize uint32")
         value = struct.unpack_from("<I", buf, pos + 1)[0]
-        if value <= 0xFFFF:
+        if value <= CompactSize.UINT16_MAX:
             raise ValueError("non-minimal CompactSize encoding")
         return value, pos + 5
-    if pos + 9 > len(buf):
+    if pos + 1 + CompactSize.UINT64_SIZE > len(buf):
         raise ValueError("truncated CompactSize uint64")
     value = struct.unpack_from("<Q", buf, pos + 1)[0]
-    if value <= 0xFFFFFFFF:
+    if value <= CompactSize.UINT32_MAX:
         raise ValueError("non-minimal CompactSize encoding")
-    return value, pos + 9
+    return value, pos + 1 + CompactSize.UINT64_SIZE
 
 def read_token_varint(buf: bytes, pos: int) -> Tuple[int, int]:
     """Read a minimally encoded CashTokens CompactSize value."""
@@ -331,9 +332,9 @@ def read_token_varint(buf: bytes, pos: int) -> Tuple[int, int]:
     marker = buf[pos]
 
     if (
-        (marker == 0xFD and value < 0xFD)
-        or (marker == 0xFE and value <= 0xFFFF)
-        or (marker == 0xFF and value <= 0xFFFFFFFF)
+        (marker == CompactSize.UINT16_MARKER and value < CompactSize.UINT16_MARKER)
+        or (marker == CompactSize.UINT32_MARKER and value <= CompactSize.UINT16_MAX)
+        or (marker == CompactSize.UINT64_MARKER and value <= CompactSize.UINT32_MAX)
     ):
         raise ValueError("non-minimal CompactSize encoding")
 
@@ -342,17 +343,17 @@ def read_token_varint(buf: bytes, pos: int) -> Tuple[int, int]:
 def parse_token_script(script: bytes) -> Optional[Token]:
     """Parse a CashTokens prefix and return the token + remaining locking bytecode."""
 
-    if not script or script[0] != 0xEF:
+    if not script or script[0] != CashToken.PREFIX:
         return None
 
     pos = 1
 
     # category_id
-    if len(script) < pos + 32:
+    if len(script) < pos + Transaction.HASH_SIZE:
         return None
 
-    category = script[pos:pos + 32]
-    pos += 32
+    category = script[pos:pos + Transaction.HASH_SIZE]
+    pos += Transaction.HASH_SIZE
 
     # bitfield
     if len(script) <= pos:
@@ -362,13 +363,13 @@ def parse_token_script(script: bytes) -> Optional[Token]:
     pos += 1
 
     # RESERVED_BIT
-    if bitfield & 0x80:
+    if bitfield & CashToken.RESERVED_BIT:
         return None
 
-    has_commitment_length = bool(bitfield & 0x40)
-    has_nft = bool(bitfield & 0x20)
-    has_amount = bool(bitfield & 0x10)
-    capability_bits = bitfield & 0x0F
+    has_commitment_length = bool(bitfield & CashToken.COMMITMENT_LENGTH_BIT)
+    has_nft = bool(bitfield & CashToken.NFT_BIT)
+    has_amount = bool(bitfield & CashToken.AMOUNT_BIT)
+    capability_bits = bitfield & CashToken.CAPABILITY_MASK
 
     if not has_nft and has_commitment_length:
         return None
@@ -389,7 +390,7 @@ def parse_token_script(script: bytes) -> Optional[Token]:
                 nft_len, pos = read_token_varint(script, pos)
             except (IndexError, struct.error, ValueError):
                 return None
-            if nft_len == 0 or nft_len > 128:
+            if nft_len == 0 or nft_len > CashToken.MAX_COMMITMENT_SIZE:
                 return None
             if len(script) < pos + nft_len:
                 return None
@@ -405,7 +406,7 @@ def parse_token_script(script: bytes) -> Optional[Token]:
             ft_amount, pos = read_token_varint(script, pos)
         except (IndexError, struct.error, ValueError):
             return None
-        if not 0 < ft_amount <= 0x7FFFFFFFFFFFFFFF:
+        if not 0 < ft_amount <= CashToken.MAX_FT_AMOUNT:
             return None
 
     return Token(
@@ -420,34 +421,34 @@ def classify_script(script_pubkey: bytes, is_token_tx: bool = False) -> Tuple[Sc
         return ScriptType.UNKNOWN, None
 
     # Standard P2PKH
-    if (len(script_pubkey) == 25
-            and script_pubkey.startswith(b"\x76\xa9\x14")
-            and script_pubkey.endswith(b"\x88\xac")):
-        vb = 0x10 if is_token_tx else 0x00
-        addr = Bip44.hash160_to_cashaddr(script_pubkey[3:23], vb)
+    if (len(script_pubkey) == Script.P2PKH_SIZE
+            and script_pubkey.startswith(bytes([Script.OP_DUP, Script.OP_HASH160, Script.PUSH_20_BYTES]))
+            and script_pubkey.endswith(bytes([Script.OP_EQUALVERIFY, Script.OP_CHECKSIG]))):
+        vb = Script.CASHADDR_P2PKH_TOKEN_VERSION if is_token_tx else Script.CASHADDR_P2PKH_VERSION
+        addr = Bip44.hash160_to_cashaddr(script_pubkey[3:3 + Script.HASH160_SIZE], vb)
         return ScriptType.P2PKH, addr
 
     # Standard P2SH20
-    if (len(script_pubkey) == 23
-            and script_pubkey.startswith(b"\xa9\x14")
-            and script_pubkey.endswith(b"\x87")):
-        vb = 0x18 if is_token_tx else 0x08
-        addr = Bip44.hash160_to_cashaddr(script_pubkey[2:22], vb)
+    if (len(script_pubkey) == Script.P2SH20_SIZE
+            and script_pubkey.startswith(bytes([Script.OP_HASH160, Script.PUSH_20_BYTES]))
+            and script_pubkey.endswith(bytes([Script.OP_EQUAL]))):
+        vb = Script.CASHADDR_P2SH20_TOKEN_VERSION if is_token_tx else Script.CASHADDR_P2SH20_VERSION
+        addr = Bip44.hash160_to_cashaddr(script_pubkey[2:2 + Script.HASH160_SIZE], vb)
         return ScriptType.P2SH20, addr
 
     # Standard P2SH32
-    if (len(script_pubkey) == 35
-            and script_pubkey.startswith(b"\xaa\x20")
-            and script_pubkey.endswith(b"\x87")):
-        vb = 0x1B if is_token_tx else 0x0B
-        addr = Bip44.hash256_to_cashaddr(script_pubkey[2:34], vb)
+    if (len(script_pubkey) == Script.P2SH32_SIZE
+            and script_pubkey.startswith(bytes([Script.OP_SHA256, Script.PUSH_32_BYTES]))
+            and script_pubkey.endswith(bytes([Script.OP_EQUAL]))):
+        vb = Script.CASHADDR_P2SH32_TOKEN_VERSION if is_token_tx else Script.CASHADDR_P2SH32_VERSION
+        addr = Bip44.hash256_to_cashaddr(script_pubkey[2:2 + Transaction.HASH_SIZE], vb)
         return ScriptType.P2SH32, addr
 
-    if script_pubkey[0] == 0x6a:
+    if script_pubkey[0] == Script.OP_RETURN:
         return ScriptType.OP_RETURN, None
 
-    if (len(script_pubkey) in (35, 67)     # compressed / uncompressed
-            and script_pubkey[-1] == 0xac):  # OP_CHECKSIG
+    if (len(script_pubkey) in (Script.P2PK_COMPRESSED_SIZE, Script.P2PK_UNCOMPRESSED_SIZE)
+            and script_pubkey[-1] == Script.OP_CHECKSIG):
         return ScriptType.P2PK, None
 
     return ScriptType.UNKNOWN, None
@@ -457,28 +458,28 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
     Parse the raw transaction bytes into a structured dictionary with inputs and outputs, 
     including token information if present.
     """
-    if len(tx_bytes) < 10:
+    if len(tx_bytes) < Transaction.VERSION_SIZE + Transaction.LOCKTIME_SIZE + Transaction.INPUT_COUNT_MIN + Transaction.OUTPUT_COUNT_MIN:
         raise ValueError("truncated transaction")
     pos = 0
-    version = tx_bytes[pos:pos + 4]
-    pos += 4
+    version = tx_bytes[pos:pos + Transaction.VERSION_SIZE]
+    pos += Transaction.VERSION_SIZE
 
     input_count, pos = read_varint(tx_bytes, pos)
     inputs: List[TxInput] = []
     for _ in range(input_count):
-        if pos + 36 > len(tx_bytes):
+        if pos + Transaction.OUTPOINT_SIZE > len(tx_bytes):
             raise ValueError("truncated transaction input")
-        prev_txid = tx_bytes[pos:pos + 32]
-        pos += 32
-        prev_index = tx_bytes[pos:pos + 4]
-        pos += 4
+        prev_txid = tx_bytes[pos:pos + Transaction.HASH_SIZE]
+        pos += Transaction.HASH_SIZE
+        prev_index = tx_bytes[pos:pos + Transaction.SEQUENCE_SIZE]
+        pos += Transaction.SEQUENCE_SIZE
         script_len, pos = read_varint(tx_bytes, pos)
-        if pos + script_len + 4 > len(tx_bytes):
+        if pos + script_len + Transaction.SEQUENCE_SIZE > len(tx_bytes):
             raise ValueError("truncated transaction input script")
         script_sig = tx_bytes[pos:pos + script_len]
         pos += script_len
-        sequence = tx_bytes[pos:pos + 4]
-        pos += 4
+        sequence = tx_bytes[pos:pos + Transaction.SEQUENCE_SIZE]
+        pos += Transaction.SEQUENCE_SIZE
         inputs.append(TxInput(
             prev_txid=prev_txid,
             prev_index=int.from_bytes(prev_index, "little"),
@@ -489,10 +490,10 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
     output_count, pos = read_varint(tx_bytes, pos)
     outputs: List[TxOutput] = []
     for vout in range(output_count):
-        if pos + 8 > len(tx_bytes):
+        if pos + Transaction.OUTPUT_VALUE_SIZE > len(tx_bytes):
             raise ValueError("truncated transaction output")
-        value = tx_bytes[pos:pos + 8]
-        pos += 8
+        value = tx_bytes[pos:pos + Transaction.OUTPUT_VALUE_SIZE]
+        pos += Transaction.OUTPUT_VALUE_SIZE
         script_len, pos = read_varint(tx_bytes, pos)
         if pos + script_len > len(tx_bytes):
             raise ValueError("truncated transaction output script")
@@ -500,7 +501,7 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
         pos += script_len
 
         token: Optional[Token] = parse_token_script(script)
-        if script.startswith(b"\xef") and token is None:
+        if script.startswith(bytes([CashToken.PREFIX])) and token is None:
             raise ValueError("invalid token prefix")
         script_type, address = classify_script(token.script_pubkey if token else script, is_token_tx=bool(token))
         
@@ -517,9 +518,9 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
             address=address,
         ))
 
-    if pos + 4 != len(tx_bytes):
+    if pos + Transaction.LOCKTIME_SIZE != len(tx_bytes):
         raise ValueError("transaction has trailing or missing bytes")
-    locktime = tx_bytes[pos:pos + 4]
+    locktime = tx_bytes[pos:pos + Transaction.LOCKTIME_SIZE]
     return ParseTransactionResult(
         version=version,
         inputs=inputs,
@@ -538,7 +539,7 @@ def resolve_spent_output(
 
         non_witness = witness = None
         for key, value in input_pairs:
-            if key == b"\x00":
+            if key == bytes([PSBT.INPUT_NON_WITNESS_UTXO]):
                 expected_txid = hashlib.sha256(hashlib.sha256(value).digest()).digest()
                 if prev_txid is not None and expected_txid != prev_txid:
                     raise ValueError("parent transaction hash mismatch")
@@ -546,19 +547,19 @@ def resolve_spent_output(
                 if prev_index >= len(prev_tx.outputs):
                     raise ValueError("previous output index out of range")
                 non_witness = prev_tx.outputs[prev_index]
-            elif key == b"\x01":
-                if len(value) < 9:
+            elif key == bytes([PSBT.INPUT_WITNESS_UTXO]):
+                if len(value) < Transaction.OUTPUT_VALUE_SIZE + 1:
                     raise ValueError("truncated witness UTXO")
-                script_len, spos = read_varint(value, 8)
+                script_len, spos = read_varint(value, Transaction.OUTPUT_VALUE_SIZE)
                 if spos + script_len != len(value):
                     raise ValueError("invalid witness UTXO script length")
                 script = value[spos:]
                 token = parse_token_script(script)
-                if script.startswith(b"\xef") and token is None:
+                if script.startswith(bytes([CashToken.PREFIX])) and token is None:
                     raise ValueError("invalid token prefix")
                 script_type, address = classify_script(token.script_pubkey if token else script, is_token_tx=bool(token))
                 witness = TxOutput(
-                    value_satoshis=int.from_bytes(value[:8], "little"),
+                    value_satoshis=int.from_bytes(value[:Transaction.OUTPUT_VALUE_SIZE], "little"),
                     index=prev_index,
                     script_type=script_type,
                     full_script=script,
@@ -569,7 +570,10 @@ def resolve_spent_output(
                 and (non_witness.value_satoshis != witness.value_satoshis
                      or non_witness.full_script != witness.full_script)):
             raise ValueError("conflicting witness and non-witness UTXOs")
-        return witness if witness is not None else non_witness
+        resolved = witness if witness is not None else non_witness
+        if resolved is not None and resolved.script_type == ScriptType.UNKNOWN:
+            raise ValueError("unknown spent output script type")
+        return resolved
 
 def parse_keypairs(buf: bytes, pos: int) -> Tuple[List[Tuple[bytes, bytes]], int]:
     """Parse one PSBT key-value map, returning ``[(key, value), ...]``."""
@@ -607,18 +611,15 @@ def parse_psbt(buf) -> Dict[str, Any]:
         buf = bytes(buf)
     if not isinstance(buf, bytes):
         raise TypeError(f"PSBT buffer must be bytes-like, got {type(buf).__name__}")
-    if len(buf) < 5 or buf[:5] != b"psbt\xff":
+    if len(buf) < len(PSBT.MAGIC) or buf[:len(PSBT.MAGIC)] != PSBT.MAGIC:
         raise ValueError("invalid PSBT magic")
-    pos = 5
+    pos = len(PSBT.MAGIC)
 
     global_pairs, pos = parse_keypairs(buf, pos)
 
-    known_global_types = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0xFB, 0xFC}
-    known_input_types = {
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-        0x0E, 0x0F, 0x10, 0xFC,
-    }
-    known_output_types = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFC, 0x36}
+    known_global_types = PSBT.GLOBAL_KNOWN_TYPES
+    known_input_types = PSBT.INPUT_KNOWN_TYPES
+    known_output_types = PSBT.OUTPUT_KNOWN_TYPES
 
     def reject_unknown_types(pairs, allowed_types, scope):
         for key, _ in pairs:
@@ -637,26 +638,26 @@ def parse_psbt(buf) -> Dict[str, Any]:
     for key, value in global_pairs:
         if not key:
             raise ValueError("empty PSBT key")
-        if key[0] == 0x00:  # PSBT_GLOBAL_UNSIGNED_TX
-            if key != b"\x00":
+        if key[0] == PSBT.GLOBAL_UNSIGNED_TX:
+            if key != bytes([PSBT.GLOBAL_UNSIGNED_TX]):
                 raise ValueError("invalid unsigned transaction key")
             unsigned_tx = value
-        elif key[0] == 0x04:  # PSBT_GLOBAL_INPUT_COUNT (v2)
+        elif key[0] == PSBT.GLOBAL_INPUT_COUNT:
             input_count, count_pos = read_varint(value, 0)
             if count_pos != len(value):
                 raise ValueError("invalid PSBT input count")
-        elif key[0] == 0x05:  # PSBT_GLOBAL_OUTPUT_COUNT (v2)
+        elif key[0] == PSBT.GLOBAL_OUTPUT_COUNT:
             output_count, count_pos = read_varint(value, 0)
             if count_pos != len(value):
                 raise ValueError("invalid PSBT output count")
-        elif key[0] == 0xFB:  # PSBT_GLOBAL_VERSION
+        elif key[0] == PSBT.GLOBAL_VERSION:
             # The version value is uint32 little-endian, not CompactSize.
-            if key != b"\xfb" or len(value) != 4:
+            if key != bytes([PSBT.GLOBAL_VERSION]) or len(value) != PSBT.VERSION_FIELD_SIZE:
                 raise ValueError("invalid PSBT version")
             psbt_version = int.from_bytes(value, "little")
-            if psbt_version not in (0, 145):
+            if psbt_version not in (PSBT.VERSION_V0, PSBT.VERSION_PAYTACA_145):
                 raise ValueError("unsupported PSBT version")
-        elif key[0] == 0xFC:  # PSBT_GLOBAL_PROPRIETARY
+        elif key[0] == PSBT.GLOBAL_PROPRIETARY:
             proprietary.append((key, value))
 
     if unsigned_tx is None:
@@ -665,8 +666,8 @@ def parse_psbt(buf) -> Dict[str, Any]:
     unsigned = parse_transaction(unsigned_tx)
     if any(txin.script_sig for txin in unsigned.inputs):
         raise ValueError("unsigned transaction inputs must have empty scriptSig")
-    if psbt_version == 0:
-        if any(key[0] in (0x04, 0x05) for key, _ in global_pairs):
+    if psbt_version == PSBT.VERSION_V0:
+        if any(key[0] in (PSBT.GLOBAL_INPUT_COUNT, PSBT.GLOBAL_OUTPUT_COUNT) for key, _ in global_pairs):
             raise ValueError("PSBT v0 must not contain v2 input/output counts")
         input_count, output_count = len(unsigned.inputs), len(unsigned.outputs)
     elif input_count != len(unsigned.inputs) or output_count != len(unsigned.outputs):
@@ -687,7 +688,7 @@ def parse_psbt(buf) -> Dict[str, Any]:
     # Paytaca v145 writes an additional separator after the input maps.
     # Keep input_ends before this byte: the signer preserves the original
     # suffix when rebuilding input maps, including this separator.
-    if psbt_version == 145 and pos < len(buf) and buf[pos] == 0:
+    if psbt_version == PSBT.VERSION_PAYTACA_145 and pos < len(buf) and buf[pos] == 0:
         pos += 1
 
     outputs = []
@@ -695,16 +696,16 @@ def parse_psbt(buf) -> Dict[str, Any]:
         pairs, pos = parse_keypairs(buf, pos)
         reject_unknown_types(pairs, known_output_types, "output")
         for key, value in pairs:
-            if psbt_version == 0 and key[0] in (0x03, 0x04):
+            if psbt_version == PSBT.VERSION_V0 and key[0] in (PSBT.OUTPUT_AMOUNT, PSBT.OUTPUT_SCRIPT):
                 raise ValueError("PSBT v0 output map contains v2-only metadata")
-            if key[0] in (0x03, 0x04) and len(key) != 1:
+            if key[0] in (PSBT.OUTPUT_AMOUNT, PSBT.OUTPUT_SCRIPT) and len(key) != 1:
                 raise ValueError("unexpected key data in output metadata")
             expected = unsigned.outputs[index]
-            if key == b"\x03" and (len(value) != 8 or int.from_bytes(value, "little") != expected.value_satoshis):
+            if key == bytes([PSBT.OUTPUT_AMOUNT]) and (len(value) != Transaction.OUTPUT_VALUE_SIZE or int.from_bytes(value, "little") != expected.value_satoshis):
                 raise ValueError("PSBT output amount does not match unsigned transaction")
-            if key == b"\x04" and value != expected.script_pubkey:
+            if key == bytes([PSBT.OUTPUT_SCRIPT]) and value != expected.script_pubkey:
                 raise ValueError("PSBT output script does not match unsigned transaction")
-            if key == b"\x36":
+            if key == bytes([PSBT.OUTPUT_CASHTOKEN]):
                 metadata_token = parse_token_script(value)
                 if metadata_token is None:
                     raise ValueError("invalid token prefix")
@@ -740,9 +741,29 @@ class PSBTParser:
         self.total_output_amount: int = 0
         self.token_review: TokenReview = None
 
+        self.validate_op_return_outputs()
+
         # Build the transaction
         self.build_token_transaction()
+        if self.total_output_amount > self.total_input_amount:
+            raise ValueError("PSBT outputs exceed input value")
         self.validate_token_tx()
+
+    def validate_op_return_outputs(self):
+        """Enforce SeedCash's OP_RETURN value and count safety limits."""
+        op_return_outputs = [
+            output for output in self.tx.outputs
+            if output.script_type == ScriptType.OP_RETURN
+        ]
+        if len(op_return_outputs) > OpReturn.MAX_OUTPUT_COUNT:
+            raise ValueError("PSBT contains too many OP_RETURN outputs")
+        if any(len(output.full_script) > OpReturn.MAX_SCRIPT_SIZE
+               for output in op_return_outputs):
+            raise ValueError("OP_RETURN script exceeds maximum size")
+        if any(output.value_satoshis > OpReturn.MAX_OUTPUT_VALUE_SATOSHIS
+               for output in op_return_outputs):
+            raise ValueError("OP_RETURN output exceeds maximum value")
+
     # Build Token Transaction
     def build_token_transaction(self):
         ft_categories: Dict[str, Category] = {}
@@ -788,6 +809,8 @@ class PSBTParser:
         for tx_out in self.tx.outputs:
 
             self.total_output_amount += tx_out.value_satoshis
+            if self.total_output_amount > Transaction.MAX_MONEY:
+                raise ValueError("PSBT outputs exceed maximum transaction value")
 
             if not tx_out.token:
                 continue
@@ -835,7 +858,7 @@ class PSBTParser:
             input_amount = sum(item.spent_output.token.ft_amount for item in category.inputs)
             output_amount = sum(item.token.ft_amount for item in category.outputs)
             if category.is_genesis:
-                if output_amount > 0x7FFFFFFFFFFFFFFF:
+                if output_amount > Transaction.MAX_MONEY:
                     raise ValueError("PSBT creates too many fungible tokens")
             elif output_amount > input_amount:
                 raise ValueError("PSBT creates fungible tokens")
