@@ -1132,10 +1132,12 @@ class QRDisplayScreen(BaseScreen):
                 break
 
 @dataclass
-class LargeButtonScreen(BaseScreen):
+class MainMenuScreen(BaseScreen):
     button_data: list = None
-    button_font_name: str = None
-    button_font_size: int = None
+    button_font_name: str = GUIConstants.BODY_FONT_NAME
+    button_font_size: int = GUIConstants.BODY_FONT_SIZE
+    show_back_button: bool = False
+    show_check_button: bool = True
     button_selected_color: str = GUIConstants.ACCENT_COLOR
     selected_button: int = 0
 
@@ -1252,12 +1254,10 @@ class LargeButtonScreen(BaseScreen):
             with self.renderer.lock:
                 if user_input == HardwareButtonsConstants.KEY_UP:
                     # Navigation wraps through all buttons, including the power button at the bottom.
-                    if self.selected_button == 0 or self.selected_button == 1:
+                    if self.selected_button in [0, 1]:
                         pass
-                    elif self.selected_button == 2:
-                        swap_selected_button(0)
-                    elif self.selected_button == 3 or self.selected_button == 4:
-                        swap_selected_button(1)
+                    swap_selected_button({0:0, 1:1, 2: 0, 3: 1, 4: 3}.get(self.selected_button))
+                
                 elif user_input == HardwareButtonsConstants.KEY_LEFT:
                     # Navigation wraps through all buttons, including the power button at the bottom.
                     if self.selected_button == 0:
@@ -1266,10 +1266,7 @@ class LargeButtonScreen(BaseScreen):
                         swap_selected_button(self.selected_button - 1)
 
                 elif user_input == HardwareButtonsConstants.KEY_DOWN:
-                    if self.selected_button == 0:
-                        swap_selected_button(2)
-                    if self.selected_button == 1:
-                        swap_selected_button(3)
+                    swap_selected_button({0: 2, 1: 3, 2: 4, 3: 4, 4: 4}.get(self.selected_button))
 
                 elif user_input == HardwareButtonsConstants.KEY_RIGHT:
                     # After the last main button, next down selects the power button.
@@ -1717,10 +1714,3 @@ class KeyboardScreen(BaseTopNavScreen):
         """
         return False
 
-# Main Menu Screen
-@dataclass
-class MainMenuScreen(LargeButtonScreen):
-    # Override LargeButtonScreen defaults
-    show_back_button: bool = False
-    show_check_button: bool = True
-    button_font_size: int = 16
