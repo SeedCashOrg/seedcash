@@ -807,7 +807,10 @@ class PSBTParser:
 
         # ---------------- OUTPUTS ----------------
         for tx_out in self.tx.outputs:
-
+            
+            if tx_out.script_type == ScriptType.P2PK:
+                raise ValueError("P2PK outputs are not supported")
+            
             self.total_output_amount += tx_out.value_satoshis
             if self.total_output_amount > Transaction.MAX_MONEY:
                 raise ValueError("PSBT outputs exceed maximum transaction value")
