@@ -465,7 +465,10 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
     pos += Transaction.VERSION_SIZE
 
     input_count, pos = read_varint(tx_bytes, pos)
+    if input_count == 0:
+        raise ValueError("transaction must have at least one input")
     inputs: List[TxInput] = []
+    seen_outpoints = set()
     for _ in range(input_count):
         if pos + Transaction.OUTPOINT_SIZE > len(tx_bytes):
             raise ValueError("truncated transaction input")
@@ -480,14 +483,21 @@ def parse_transaction(tx_bytes: bytes) -> ParseTransactionResult:
         pos += script_len
         sequence = tx_bytes[pos:pos + Transaction.SEQUENCE_SIZE]
         pos += Transaction.SEQUENCE_SIZE
+        previous_output_index = int.from_bytes(prev_index, "little")
+        outpoint = (prev_txid, previous_output_index)
+        if outpoint in seen_outpoints:
+            raise ValueError("transaction contains duplicate input outpoint")
+        seen_outpoints.add(outpoint)
         inputs.append(TxInput(
             prev_txid=prev_txid,
-            prev_index=int.from_bytes(prev_index, "little"),
+            prev_index=previous_output_index,
             sequence=int.from_bytes(sequence, "little"),
             script_sig=script_sig
         ))
 
     output_count, pos = read_varint(tx_bytes, pos)
+    if output_count == 0:
+        raise ValueError("transaction must have at least one output")
     outputs: List[TxOutput] = []
     for vout in range(output_count):
         if pos + Transaction.OUTPUT_VALUE_SIZE > len(tx_bytes):
@@ -755,6 +765,8 @@ class PSBTParser:
             output for output in self.tx.outputs
             if output.script_type == ScriptType.OP_RETURN
         ]
+        if any(output.token is not None for output in op_return_outputs):
+            raise ValueError("CashTokens on OP_RETURN outputs are not supported")
         if len(op_return_outputs) > OpReturn.MAX_OUTPUT_COUNT:
             raise ValueError("PSBT contains too many OP_RETURN outputs")
         if any(len(output.full_script) > OpReturn.MAX_SCRIPT_SIZE
@@ -860,7 +872,7 @@ class PSBTParser:
             input_amount = sum(item.spent_output.token.ft_amount for item in category.inputs)
             output_amount = sum(item.token.ft_amount for item in category.outputs)
             if category.is_genesis:
-                if output_amount > Transaction.MAX_MONEY:
+                if output_amount > CashToken.MAX_FT_AMOUNT:
                     raise ValueError("PSBT creates too many fungible tokens")
             elif output_amount > input_amount:
                 raise ValueError("PSBT creates fungible tokens")

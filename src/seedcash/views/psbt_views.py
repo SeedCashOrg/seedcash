@@ -541,7 +541,7 @@ class PSBTSigningErrorView(View):
         )
 
         if selected_menu_num == 0:
-            # clear seed selected for psbt signing since it did not add a valid signature
+            self.controller.discard_psbt()
             self.controller.psbt_seed = None
             return Destination(WalletOptionsView, clear_history=True)
 
