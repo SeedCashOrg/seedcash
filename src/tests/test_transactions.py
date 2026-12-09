@@ -656,6 +656,42 @@ class TestSc07Cashaddr:
             assert stype == ScriptType.P2PKH
             assert addr.split(':')[1].startswith('q')
 
+        @pytest.mark.parametrize('tokenized', [False, True])
+        def test_classify_p2sh32_requires_hash256(self, tokenized):
+            digest = bytes(range(32))
+            p2sh32 = b'\xaa\x20' + digest + b'\x87'
+            lookalike = b'\xa8\x20' + digest + b'\x87'
+
+            (stype, addr) = classify_script(p2sh32, is_token_tx=tokenized)
+            assert stype == ScriptType.P2SH32
+            assert addr is not None
+            assert addr.split(':')[1].startswith('r' if tokenized else 'p')
+
+            (stype, addr) = classify_script(lookalike, is_token_tx=tokenized)
+            assert stype == ScriptType.UNKNOWN
+            assert addr is None
+
+        def test_classify_token_prefixed_p2sh32_and_reject_token_lookalike(self):
+            category = bytes(range(32))
+            bitfield = b'\x10'  # fungible amount follows
+            amount = b'\x01'
+            digest = bytes(reversed(range(32)))
+            p2sh32 = b'\xaa\x20' + digest + b'\x87'
+            lookalike = b'\xa8\x20' + digest + b'\x87'
+
+            valid_token = parse_token_script(b'\xef' + category + bitfield + amount + p2sh32)
+            invalid_token = parse_token_script(b'\xef' + category + bitfield + amount + lookalike)
+            assert valid_token is not None
+            assert invalid_token is not None  # prefix valid; locking script classification is separate
+
+            (stype, addr) = classify_script(valid_token.script_pubkey, is_token_tx=True)
+            assert stype == ScriptType.P2SH32
+            assert addr is not None and addr.split(':')[1].startswith('r')
+
+            (stype, addr) = classify_script(invalid_token.script_pubkey, is_token_tx=True)
+            assert stype == ScriptType.UNKNOWN
+            assert addr is None
+
 
 # PSBT global-version encoding is a parser contract, independent of QR transport.
 def psbt_version_with_field(value):

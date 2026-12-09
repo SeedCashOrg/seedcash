@@ -438,7 +438,7 @@ def classify_script(script_pubkey: bytes, is_token_tx: bool = False) -> Tuple[Sc
 
     # Standard P2SH32
     if (len(script_pubkey) == Script.P2SH32_SIZE
-            and script_pubkey.startswith(bytes([Script.OP_SHA256, Script.PUSH_32_BYTES]))
+            and script_pubkey.startswith(bytes([Script.OP_HASH256, Script.PUSH_32_BYTES]))
             and script_pubkey.endswith(bytes([Script.OP_EQUAL]))):
         vb = Script.CASHADDR_P2SH32_TOKEN_VERSION if is_token_tx else Script.CASHADDR_P2SH32_VERSION
         addr = Bip44.hash256_to_cashaddr(script_pubkey[2:2 + Transaction.HASH_SIZE], vb)
