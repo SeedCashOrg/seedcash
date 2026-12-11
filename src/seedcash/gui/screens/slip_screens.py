@@ -503,6 +503,7 @@ class GroupShareListScreen(SeedCashButtonListWithNav):
 
 @dataclass
 class VisualGroupShareScreen(BaseTopNavScreen):
+    sensitive_input: bool = True
     text: str = "Groups"
     threshold: int = 1
     total_members: int = 1
@@ -759,7 +760,12 @@ class VisualGroupShareScreen(BaseTopNavScreen):
     def _run(self):
         is_groups = True
         while True:
-            input = self.hw_inputs.wait_for(HardwareButtonsConstants.ALL_KEYS)
+            input = self.hw_inputs.wait_for(
+                HardwareButtonsConstants.ALL_KEYS,
+                repeat=False,
+                fresh_press=True,
+                fresh_press_token=self._screen_entry_token,
+            )
 
             with self.renderer.lock:
                 # Clear current selection

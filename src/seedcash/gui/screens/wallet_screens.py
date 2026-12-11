@@ -28,6 +28,7 @@ from seedcash.gui.keyboard import Keyboard, TextEntryDisplay
 
 @dataclass
 class SeedFinalizeScreen(ButtonListScreen):
+    sensitive_input: bool = True
     fingerprint: str = None
     is_bottom_list: bool = True
     button_data: list = None

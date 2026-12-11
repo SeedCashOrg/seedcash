@@ -149,6 +149,10 @@ class ScreensaverScreen(LogoScreen):
                 # Have to let the interrupt bubble up to exit the main app
                 raise e
             finally:
+                # Consume the wake event and keep the active screen gated until every
+                # button is released. The initial timeout is diagnostic only; a stuck
+                # input or GPIO read error leaves the screensaver in this safe wait.
+                self.buttons.wait_until_all_released(timeout_seconds=10)
                 # Restore the last screen
                 self._is_running = False
                 try:

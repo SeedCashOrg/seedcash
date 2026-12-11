@@ -113,6 +113,7 @@ class SeedWordsBackupTestPromptView(View):
         from seedcash.gui.screens.screen import SeedWordsBackupTestPromptScreen
         selected_menu_num = self.run_screen(
             SeedWordsBackupTestPromptScreen,
+            sensitive_input=True,
             button_data=button_data,
         )
 
@@ -158,6 +159,7 @@ class SeedWordsBackupTestView(View):
         title = _("Verify Word #{}").format(self.cur_index + 1)
         selected_menu_num = self.run_screen(
             SeedCashButtonListWithNav,
+            sensitive_input=True,
             title=title,
             show_back_button=False,
             button_data=button_data,
@@ -240,6 +242,7 @@ class SeedWordsBackupTestSuccessView(View):
         from seedcash.gui.screens.screen import LargeIconStatusScreen
         self.run_screen(
             LargeIconStatusScreen,
+            sensitive_input=True,
             title=_("Backup Verified"),
             show_back_button=False,
             status_headline=_("Success!"),

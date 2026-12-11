@@ -98,6 +98,7 @@ class GenesisWarningView(PSBTTokenView):
 
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Genesis Transaction"),
             show_back_button=True,
             status_icon_name=SeedCashIconsConstants.WARNING,
@@ -117,6 +118,7 @@ class PSBTFTUnknownWarningView(PSBTTokenView):
     def run(self):
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Unknown FT token ID"),
             show_back_button=True,
             status_headline=_("Unknown token ID"),
@@ -139,6 +141,7 @@ class PSBTFTHighRawAmountWarningsView(PSBTTokenView):
 
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("High Raw Amount"),
             show_back_button=True,
             status_headline=_(""),
@@ -186,6 +189,7 @@ class PSBTAddressDetailsWarningView(PSBTTokenView):
 
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("High Raw Amount"),
             show_back_button=True,
             status_headline=_(""),
@@ -234,6 +238,7 @@ class PSBTMintingNFTWarningView(PSBTTokenView):
     def run(self):
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Minting Non-Fungible Token(s)"),
             show_back_button=True,
             status_icon_name=SeedCashIconsConstants.WARNING,
@@ -254,6 +259,7 @@ class PSBTModifiedNFTWarningView(PSBTTokenView):
     def run(self):
         result = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Modifying NFT(s)"),
             show_back_button=True,
             status_icon_name=SeedCashIconsConstants.WARNING,
@@ -532,6 +538,7 @@ class PSBTSigningErrorView(View):
 
         selected_menu_num = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("PSBT Error"),
             show_back_button=True,
             status_icon_name=SeedCashIconsConstants.WARNING,
@@ -582,6 +589,7 @@ class PSBTDiscardWarningView(View):
     def run(self):
         selected_menu_num = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Discard PSBT"),
             show_back_button=True,
             status_icon_name=SeedCashIconsConstants.WARNING,

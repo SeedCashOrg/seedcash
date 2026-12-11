@@ -219,6 +219,7 @@ class DiscardSchemeView(View):
         """
         ret = self.run_screen(
             DireWarningScreen,
+            sensitive_input=True,
             text="Discard Scheme",
             button_data=[
                 ButtonOption("Keep Scheme"),
@@ -249,6 +250,7 @@ class SeedShareInvalidView(View):
         button_data = [self.EDIT, self.DISCARD]
         selected_menu_num = self.run_screen(
             DireWarningScreen,
+            sensitive_input=True,
             title=_("Invalid Share!"),
             status_icon_name=SeedCashIconsConstants.ERROR,
             status_headline=None,
@@ -280,6 +282,7 @@ class SeedShareDiscardView(View):
         button_data = [self.EDIT, self.DISCARD]
         selected_menu_num = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Discard Share!"),
             status_icon_name=SeedCashIconsConstants.ERROR,
             status_headline=None,

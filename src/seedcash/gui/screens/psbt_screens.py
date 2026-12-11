@@ -1111,6 +1111,7 @@ class PSBTCardTextScreen(SeedCashButtonListWithNav):
 
 @dataclass
 class PSBTFinalizeScreen(SeedCashButtonListWithNav):
+    sensitive_input: bool = True
     def __post_init__(self):
         # Customize defaults
         self.title = _("Sign PSBT")
