@@ -194,6 +194,7 @@ class BaseScreen(BaseComponent):
         return threads
 
     def display(self) -> Any:
+        self._screen_entry_token = self.hw_inputs.begin_screen_entry()
         try:
             with self.renderer.lock:
                 self._render()
@@ -208,15 +209,19 @@ class BaseScreen(BaseComponent):
             repr(e)
             raise e
         finally:
-            for t in self.get_threads():
-                t.stop()
+            try:
+                for t in self.get_threads():
+                    t.stop()
 
-            for t in self.get_threads():
-                # Wait for each thread to stop; equivalent to `join()` but gracefully
-                # handles threads that were never run (necessary for screenshot generator
-                # compatibility, perhaps other edge cases).
-                while t.is_alive():
-                    time.sleep(0.01)
+                for t in self.get_threads():
+                    # Wait for each thread to stop; equivalent to `join()` but gracefully
+                    # handles threads that were never run (necessary for screenshot generator
+                    # compatibility, perhaps other edge cases).
+                    while t.is_alive():
+                        time.sleep(0.01)
+            finally:
+                self.hw_inputs.end_screen_entry(self._screen_entry_token)
+                self._screen_entry_token = None
 
     def clear_screen(self):
         # Clear the whole canvas
@@ -267,6 +272,7 @@ class BaseScreen(BaseComponent):
 
 @dataclass
 class BaseTopNavScreen(BaseScreen):
+    sensitive_input: bool = False
     top_nav_icon_name: str = None
     top_nav_icon_color: str = None
     title: str = ""
@@ -299,7 +305,11 @@ class BaseTopNavScreen(BaseScreen):
                 time.sleep(0.1)
                 continue
 
-            user_input = self.hw_inputs.wait_for(HardwareButtonsConstants.ALL_KEYS)
+            user_input = self.hw_inputs.wait_for(
+                HardwareButtonsConstants.ALL_KEYS,
+                fresh_press=self.sensitive_input,
+                fresh_press_token=self._screen_entry_token if self.sensitive_input else None,
+            )
 
             with self.renderer.lock:
                 if not self.top_nav.is_selected and user_input in [
@@ -349,6 +359,7 @@ class ButtonOption:
 
 @dataclass
 class ButtonListScreen(BaseScreen):
+    sensitive_input: bool = False
     # Class attributes with default values
     button_data: list[ButtonOption] = None  # List of button options to display
     selected_button: int = 0  # Currently selected button index
@@ -612,7 +623,10 @@ class ButtonListScreen(BaseScreen):
                     HardwareButtonsConstants.KEY_LEFT,
                     HardwareButtonsConstants.KEY_RIGHT,
                 ]
-                + HardwareButtonsConstants.KEYS__ANYCLICK
+                + HardwareButtonsConstants.KEYS__ANYCLICK,
+                repeat=not self.sensitive_input,
+                fresh_press=self.sensitive_input,
+                fresh_press_token=self._screen_entry_token if self.sensitive_input else None,
             )
 
             with self.renderer.lock:  # Prevent rendering conflicts
@@ -707,7 +721,10 @@ class SeedCashButtonListWithNav(BaseTopNavScreen, ButtonListScreen):
                     HardwareButtonsConstants.KEY_LEFT,
                     HardwareButtonsConstants.KEY_RIGHT,
                 ]
-                + HardwareButtonsConstants.KEYS__ANYCLICK
+                + HardwareButtonsConstants.KEYS__ANYCLICK,
+                repeat=not self.sensitive_input,
+                fresh_press=self.sensitive_input,
+                fresh_press_token=self._screen_entry_token if self.sensitive_input else None,
             )
 
             with self.renderer.lock:
@@ -1337,6 +1354,22 @@ class ToolsImageEntropyLivePreviewScreen(BaseScreen):
     # Set how many distinct, non-blank preview frames must be collected into the preview
     # pool before the final image can be taken.
     PREVIEW_POOL_SIZE = 50
+    MIN_DISTINCT_LUMINANCE_LEVELS = 8
+    MIN_NON_DOMINANT_PIXEL_RATIO = 0.01
+
+    @classmethod
+    def is_healthy_entropy_frame(cls, frame):
+        """Detect gross stuck/flat camera frames; this is not an entropy estimate."""
+        if frame is None or frame.width <= 0 or frame.height <= 0:
+            return False
+        histogram = frame.convert("L").histogram()
+        distinct_levels = sum(count > 0 for count in histogram)
+        total_pixels = frame.width * frame.height
+        non_dominant_pixels = total_pixels - max(histogram, default=total_pixels)
+        return (
+            distinct_levels >= cls.MIN_DISTINCT_LUMINANCE_LEVELS
+            and non_dominant_pixels >= total_pixels * cls.MIN_NON_DOMINANT_PIXEL_RATIO
+        )
 
     def __post_init__(self):
         super().__post_init__()
@@ -1412,18 +1445,8 @@ class ToolsImageEntropyLivePreviewScreen(BaseScreen):
 
                 self.renderer.canvas.paste(frame.crop(box=box))
 
-            # Decide whether this frame can be added to the preview pool.
-            # Rule 1: the frame must not be a single flat color (e.g. an all-black frame
-            # or an overexposed all-white one). getextrema() reports the lowest and
-            # highest value found in each color channel; if the lowest equals the highest
-            # in every channel, every pixel in the frame is identical and the frame is
-            # rejected.
-            frame_has_variation = False
-            for lowest_value, highest_value in frame.getextrema():
-                if lowest_value != highest_value:
-                    frame_has_variation = True
-
-            if frame_has_variation:
+            # Reject flat or nearly flat frames before adding them to the pool.
+            if self.is_healthy_entropy_frame(frame):
                 # Rule 2: the frame must be one we have never counted before
                 frame_hash = hashlib.sha256(frame.tobytes()).digest()
                 if frame_hash not in preview_frame_hashes:

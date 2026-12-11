@@ -124,6 +124,7 @@ class SeedMnemonicInvalidView(View):
         button_data = [self.EDIT, self.DISCARD]
         selected_menu_num = self.run_screen(
             DireWarningScreen,
+            sensitive_input=True,
             title=_("Invalid Mnemonic!"),
             status_icon_name=SeedCashIconsConstants.ERROR,
             status_headline=None,
@@ -155,6 +156,7 @@ class SeedMnemonicDiscardView(View):
         button_data = [self.EDIT, self.DISCARD]
         selected_menu_num = self.run_screen(
             WarningScreen,
+            sensitive_input=True,
             title=_("Discard Mnemonic!"),
             status_icon_name=SeedCashIconsConstants.ERROR,
             status_headline=None,
@@ -219,6 +221,7 @@ class PassphraseNotIncludedWarningView(View):
     def run(self):
         result = self.run_screen(
             screen.WarningScreen,
+            sensitive_input=True,
             title="",
             status_headline=_("Passphrase NOT included."),
             text=_("SeedQR contains only the mnemonic phrase.")

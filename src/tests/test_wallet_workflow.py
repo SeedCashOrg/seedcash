@@ -206,6 +206,70 @@ class TestSecretLifecycle:
         settings.set_value(SettingsConstants.SETTING__SEED_PROTOCOL, previous)
 
     @staticmethod
+    def test_image_entropy_includes_os_randomness(monkeypatch):
+        from PIL import Image
+        from seedcash.controller import Controller
+        from seedcash import controller as controller_module
+
+        results = []
+        controller = Controller.__new__(Controller)
+        controller._storage = SimpleNamespace(
+            image_entropy_to_mnemonic=lambda value: results.append(value)
+        )
+        controller.image_entropy_preview_frames = [Image.new('RGB', (2, 2), 'black')]
+        controller.image_entropy_final_image = Image.new('RGB', (2, 2), 'white')
+        monkeypatch.setattr(controller_module.time, 'time', lambda: 123.0)
+        random_values = iter((b'\x01' * 32, b'\x02' * 32))
+        monkeypatch.setattr(controller_module.os, 'urandom', lambda count: next(random_values))
+
+        controller.build_mnemonic_images_entropy()
+        controller.image_entropy_preview_frames = [Image.new('RGB', (2, 2), 'black')]
+        controller.image_entropy_final_image = Image.new('RGB', (2, 2), 'white')
+        controller.build_mnemonic_images_entropy()
+
+        assert len(results) == 2
+        assert results[0] != results[1]
+        assert controller.image_entropy_preview_frames is None
+        assert controller.image_entropy_final_image is None
+
+    @staticmethod
+    def test_image_entropy_state_clears_even_if_mnemonic_creation_fails():
+        from PIL import Image
+        from seedcash.controller import Controller
+
+        controller = Controller.__new__(Controller)
+        controller._storage = SimpleNamespace(
+            image_entropy_to_mnemonic=Mock(side_effect=ValueError('synthetic failure'))
+        )
+        preview = Image.new('RGB', (2, 2), 'black')
+        final = Image.new('RGB', (2, 2), 'white')
+        controller.image_entropy_preview_frames = [preview]
+        controller.image_entropy_final_image = final
+
+        with pytest.raises(ValueError, match='synthetic failure'):
+            controller.build_mnemonic_images_entropy()
+
+        assert controller.image_entropy_preview_frames is None
+        assert controller.image_entropy_final_image is None
+        assert preview.getbbox() is None
+        assert final.getbbox() is None
+
+    @staticmethod
+    def test_entropy_frame_health_check_rejects_flat_and_sparse_variation():
+        from PIL import Image
+        from seedcash.gui.screens.screen import ToolsImageEntropyLivePreviewScreen
+
+        flat = Image.new('RGB', (100, 100), 'black')
+        sparse = flat.copy()
+        sparse.putpixel((0, 0), (255, 255, 255))
+        varied = Image.new('L', (100, 100))
+        varied.putdata([index % 256 for index in range(10_000)])
+
+        assert not ToolsImageEntropyLivePreviewScreen.is_healthy_entropy_frame(flat)
+        assert not ToolsImageEntropyLivePreviewScreen.is_healthy_entropy_frame(sparse)
+        assert ToolsImageEntropyLivePreviewScreen.is_healthy_entropy_frame(varied)
+
+    @staticmethod
     def test_bip39_nfkd_and_known_answer():
         expected = 'c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04'
         assert Bip39.generate_hexa_seed(secret_lifecycle_WORDS, 'TREZOR') == expected
@@ -395,7 +459,7 @@ class TestSecretLifecycle:
         assert storage.seed.mnemonic == expected_words
 
     @staticmethod
-    def test_exception_handler_displays_unexpected_error_diagnostics():
+    def test_exception_handler_hides_unexpected_error_diagnostics():
         from seedcash.controller import Controller
         from seedcash.views.view import UnhandledExceptionView, MainMenuView
         controller = Controller.__new__(Controller)
@@ -409,19 +473,15 @@ class TestSecretLifecycle:
 
         assert destination.View_cls is UnhandledExceptionView
         assert destination.clear_history
-        error_type, location, error_message = destination.view_args['error']
-        assert error_type == 'RuntimeError'
-        assert 'test_wallet_workflow.py' in location
-        assert error_message.strip() == message
+        assert destination.view_args is None
 
         view = UnhandledExceptionView.__new__(UnhandledExceptionView)
-        view.error = destination.view_args['error']
         view.run_screen = Mock(return_value=0)
         next_destination = view.run()
         screen_args = view.run_screen.call_args.kwargs
-        assert screen_args['status_headline'] == 'RuntimeError'
-        assert location in screen_args['text']
-        assert message in screen_args['text']
+        assert screen_args['status_headline'] == 'Unexpected Error'
+        assert screen_args['text'] == 'An unexpected error occurred. Please try again.'
+        assert message not in repr(screen_args)
         assert next_destination.View_cls is MainMenuView
         assert next_destination.clear_history
 

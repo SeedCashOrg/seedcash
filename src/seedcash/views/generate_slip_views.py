@@ -366,6 +366,7 @@ class DiscardGroupsView(View):
 
         ret = self.run_screen(
             DireWarningScreen,
+            sensitive_input=True,
             text="Discard Groups Scheme",
             button_data=self.button_data,
         )
@@ -407,6 +408,7 @@ class DiscardSharesView(View):
 
         ret = self.run_screen(
             DireWarningScreen,
+            sensitive_input=True,
             text="Discard Shares Scheme",
             button_data=self.button_data,
         )

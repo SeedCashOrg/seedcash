@@ -35,6 +35,7 @@ Seed Cash Screens
 
 @dataclass
 class SeedCashSeedWordsScreen(BaseScreen):
+    sensitive_input = True
     seed_words: list = None
 
     def __post_init__(self):
@@ -160,7 +161,10 @@ class SeedCashSeedWordsScreen(BaseScreen):
                     HardwareButtonsConstants.KEY_LEFT,
                     HardwareButtonsConstants.KEY_RIGHT,
                 ]
-                + HardwareButtonsConstants.KEYS__ANYCLICK
+                + HardwareButtonsConstants.KEYS__ANYCLICK,
+                repeat=False,
+                fresh_press=True,
+                fresh_press_token=self._screen_entry_token,
             )
 
             with self.renderer.lock:
@@ -676,6 +680,7 @@ class SeedMnemonicEntryScreen(BaseTopNavScreen):
 
 @dataclass
 class SeedAddPassphraseScreen(BaseTopNavScreen):
+    sensitive_input: bool = True
     passphrase: str = ""
 
     # Only used by the screenshot generator
@@ -923,7 +928,11 @@ class SeedAddPassphraseScreen(BaseTopNavScreen):
 
         # Start the interactive update loop
         while True:
-            input = self.hw_inputs.wait_for(HardwareButtonsConstants.ALL_KEYS)
+            input = self.hw_inputs.wait_for(
+                HardwareButtonsConstants.ALL_KEYS,
+                fresh_press=True,
+                fresh_press_token=self._screen_entry_token,
+            )
 
             keyboard_swap = False
 
@@ -1147,6 +1156,7 @@ class SeedAddPassphraseScreen(BaseTopNavScreen):
 
 @dataclass
 class SeedReviewPassphraseScreen(ButtonListScreen):
+    sensitive_input: bool = True
     passphrase: str = None
 
     def __post_init__(self):
