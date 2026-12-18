@@ -69,11 +69,11 @@ SeedCash implements multiple layers of security:
  
 | Version of SeedCash | Find File |
 |----------------------|------|
-| v1.1.0 | [seedcash_v1.1.0.img](https://seedcash.cash/resources) |
+| BASIC | ------ |
  
 ### Image Verification for SeedCash
 SeedCash provides GPG-signed images to ensure the authenticity and security of each .img file. 
-You can download the latest image [here](https://seedcash.cash/resources). The following commands guide you through verifying the downloaded image on Mac/Linux and Windows.
+You can download the latest image [here](------). The following commands guide you through verifying the downloaded image on Mac/Linux and Windows.
  
  
 #### MAC / LINUX
